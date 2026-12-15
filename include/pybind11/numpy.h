@@ -2228,9 +2228,38 @@ struct vectorize_returned_array {
 
     static Return *mutable_data(Type &array) { return array.mutable_data(); }
 
-    static Return call(Func &f, Args &...args) { return f(args...); }
+    static object scalar(Func &f, Args &...args) { return cast(f(args...)); }
 
     static void call(Return *out, size_t i, Func &f, Args &...args) { out[i] = f(args...); }
+};
+
+// py::vectorize when the return type is a py::object subclass: makes a dtype=object array
+template <typename Func, typename Return, typename... Args>
+struct vectorize_returned_object_array {
+    using Type = array;
+
+    static Type create(broadcast_trivial trivial, const std::vector<ssize_t> &shape) {
+        constexpr auto itemsize = static_cast<ssize_t>(sizeof(PyObject *));
+        return array(dtype(npy_api::NPY_OBJECT_),
+                     shape,
+                     trivial == broadcast_trivial::f_trivial ? f_strides(shape, itemsize)
+                                                             : c_strides(shape, itemsize));
+    }
+
+    // NumPy zero-fills new object arrays, and reads a null element as None.
+    static PyObject **mutable_data(Type &array) {
+        return static_cast<PyObject **>(array.mutable_data());
+    }
+
+    static object scalar(Func &f, Args &...args) { return f(args...); }
+
+    static void call(PyObject **out, size_t i, Func &f, Args &...args) {
+        object result = f(args...);
+        if (!result && PyErr_Occurred()) {
+            throw error_already_set();
+        }
+        out[i] = result.release().ptr();
+    }
 };
 
 // py::vectorize when a return type is not present
@@ -2242,9 +2271,9 @@ struct vectorize_returned_array<Func, void, Args...> {
 
     static void *mutable_data(Type &) { return nullptr; }
 
-    static detail::void_type call(Func &f, Args &...args) {
+    static object scalar(Func &f, Args &...args) {
         f(args...);
-        return {};
+        return none();
     }
 
     static void call(void *, size_t, Func &f, Args &...args) { f(args...); }
@@ -2289,7 +2318,9 @@ private:
     template <size_t Index>
     using param_n_t = typename std::tuple_element<Index, arg_call_types>::type;
 
-    using returned_array = vectorize_returned_array<Func, Return, Args...>;
+    using returned_array = conditional_t<std::is_base_of<object, Return>::value,
+                                         vectorize_returned_object_array<Func, Return, Args...>,
+                                         vectorize_returned_array<Func, Return, Args...>>;
 
     // Runs a vectorized function given arguments tuple and three index sequences:
     //     - Index is the full set of 0 ... (N-1) argument indices;
@@ -2326,8 +2357,8 @@ private:
         // not wrapped in an array).
         if (size == 1 && ndim == 0) {
             PYBIND11_EXPAND_SIDE_EFFECTS(params[VIndex] = buffers[BIndex].ptr);
-            return cast(
-                returned_array::call(f, *reinterpret_cast<param_n_t<Index> *>(params[Index])...));
+            return returned_array::scalar(f,
+                                          *reinterpret_cast<param_n_t<Index> *>(params[Index])...);
         }
 
         auto result = returned_array::create(trivial, shape);
@@ -2353,10 +2384,10 @@ private:
         PYBIND11_WARNING_POP
     }
 
-    template <size_t... Index, size_t... VIndex, size_t... BIndex>
+    template <typename Out, size_t... Index, size_t... VIndex, size_t... BIndex>
     void apply_trivial(std::array<buffer_info, NVectorized> &buffers,
                        std::array<void *, N> &params,
-                       Return *out,
+                       Out *out,
                        size_t size,
                        index_sequence<Index...>,
                        index_sequence<VIndex...>,
@@ -2379,10 +2410,10 @@ private:
         }
     }
 
-    template <size_t... Index, size_t... VIndex, size_t... BIndex>
+    template <typename Out, size_t... Index, size_t... VIndex, size_t... BIndex>
     void apply_broadcast(std::array<buffer_info, NVectorized> &buffers,
                          std::array<void *, N> &params,
-                         Return *out,
+                         Out *out,
                          size_t size,
                          const std::vector<ssize_t> &output_shape,
                          index_sequence<Index...>,

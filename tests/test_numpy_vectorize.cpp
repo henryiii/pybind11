@@ -134,4 +134,25 @@ TEST_SUBMODULE(numpy_vectorize, m) {
           });
 
     m.def("add_to", py::vectorize([](NonPODClass &x, int a) { x.value += a; }));
+
+    // test_object_return
+    m.def("vectorized_object", py::vectorize([](int i) -> py::object {
+              if (i < 0) {
+                  throw py::key_error(std::to_string(i));
+              }
+              if (i == 0) {
+                  return py::none();
+              }
+              return py::str(std::to_string(i));
+          }));
+    m.def("vectorized_object_null", py::vectorize([](int i) -> py::object {
+              if (i < 0) {
+                  PyErr_SetString(PyExc_ValueError, "negative");
+                  return py::object();
+              }
+              return py::int_(i);
+          }));
+    // NOLINTNEXTLINE(readability-const-return-type)
+    m.def("vectorized_const_object",
+          py::vectorize([](int i) -> const py::str { return py::str(std::to_string(i)); }));
 }

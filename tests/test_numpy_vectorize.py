@@ -317,3 +317,32 @@ def test_vectorized_noreturn():
     assert x.value == 11
     m.add_to(x, [[1, 1], [2, 3]])
     assert x.value == 18
+
+
+def test_object_return():
+    assert m.vectorized_object(2) == "2"
+    assert m.vectorized_object(0) is None
+
+    result = m.vectorized_object(np.array([[0, 1], [2, 3]]))
+    assert result.dtype == object
+    assert result.tolist() == [[None, "1"], ["2", "3"]]
+
+    result = m.vectorized_object(np.asfortranarray(np.ones((2, 3), dtype=np.intc)))
+    assert result.flags.f_contiguous
+    assert result.tolist() == [["1"] * 3] * 2
+
+    assert m.vectorized_object(np.arange(6, dtype=np.intc)[::2]).tolist() == [
+        None,
+        "2",
+        "4",
+    ]
+    assert m.vectorized_object(np.array([], dtype=np.intc)).dtype == object
+
+    with pytest.raises(KeyError):
+        m.vectorized_object(np.array([1, -1, 2]))
+
+    # A null result with an error set must propagate, not be stored
+    with pytest.raises(ValueError, match="negative"):
+        m.vectorized_object_null(np.array([1, -1, 2]))
+
+    assert m.vectorized_const_object(np.array([1, 2])).tolist() == ["1", "2"]

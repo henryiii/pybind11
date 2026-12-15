@@ -356,6 +356,15 @@ are of type  ``numpy.dtype.int64`` but need to be ``numpy.dtype.int32`` and
     reference are vectorized; all other arguments are passed through as-is.
     Functions taking rvalue reference arguments cannot be vectorized.
 
+A function that returns ``py::object`` (or a subclass, such as ``py::str``)
+gives an array with ``dtype=object``:
+
+.. code-block:: cpp
+
+    m.def("label", py::vectorize([](int i) -> py::object {
+        return i < 0 ? py::object(py::none()) : py::str(std::to_string(i));
+    }));
+
 In cases where the computation is too complicated to be reduced to
 ``vectorize``, it will be necessary to create and access the buffer contents
 manually. The following snippet contains a complete example that shows how this
